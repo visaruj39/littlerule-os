@@ -12,6 +12,16 @@ export const routes: Routes = [
       import('./pages/chat/chat.component').then((m) => m.ChatComponent),
   },
   {
+    path: 'board',
+    loadComponent: () =>
+      import('./pages/board/board.component').then((m) => m.BoardComponent),
+  },
+  {
+    path: 'team',
+    loadComponent: () =>
+      import('./pages/team/team.component').then((m) => m.TeamComponent),
+  },
+  {
     path: 'system',
     loadComponent: () =>
       import('./pages/system/system.component').then((m) => m.SystemComponent),
