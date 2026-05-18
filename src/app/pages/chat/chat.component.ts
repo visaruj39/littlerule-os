@@ -8,7 +8,6 @@ import { ChatSessionService } from '../../services/chat-session.service';
 import { WikiAgentService, WikiAgentResult } from '../../services/wiki-agent.service';
 import { WikiService } from '../../services/wiki.service';
 import { AppNotificationService } from '../../services/app-notification.service';
-import { TTSService } from '../../services/tts.service';
 import { FilesystemService, AttachedFile } from '../../services/filesystem.service';
 import { WebResearchService } from '../../services/web-research.service';
 
@@ -288,16 +287,6 @@ import { WebResearchService } from '../../services/web-research.service';
                    resize-none leading-relaxed"
             style="overflow-y: hidden;"
           ></textarea>
-          @if (tts.enabled() && tts.speaking) {
-            <button (click)="tts.stop()"
-              title="หยุดพูด"
-              class="bg-rose-600/20 hover:bg-rose-600/40 border border-rose-500/40 text-rose-300
-                     rounded-xl px-3 py-2.5 transition-colors shrink-0 self-end">
-              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                <rect x="6" y="6" width="12" height="12" rx="2"/>
-              </svg>
-            </button>
-          }
           <!-- Attach file button -->
           <button (click)="attachFiles()"
             [disabled]="ai.isLoading()"
@@ -601,7 +590,6 @@ export class ChatComponent implements AfterViewChecked, OnDestroy, OnInit {
     public ai: AIService,
     public sessions: ChatSessionService,
     public wikiAgent: WikiAgentService,
-    public tts: TTSService,
     private readonly wiki: WikiService,
     private readonly router: Router,
     private readonly appNotif: AppNotificationService,
@@ -855,8 +843,6 @@ export class ChatComponent implements AfterViewChecked, OnDestroy, OnInit {
         this.ai.isLoading.set(false);
         this.ai.streamingText.set('');
         this.shouldScroll = true;
-        // Speak the AI response
-        this.tts.speak(res.message.content);
         // Notify if window is not focused
         void this.appNotif.notify('💬 LittleRule OS', 'AI ตอบกลับแล้วครับ');
       },
