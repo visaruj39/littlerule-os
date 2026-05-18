@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AIService, AIProvider, OllamaModel } from '../../services/ai.service';
 import { SoundService } from '../../services/sound.service';
-import { TTSService, EDGE_VOICES } from '../../services/tts.service';
+import { TTSService, DeliveryMode } from '../../services/tts.service';
 
 @Component({
   selector: 'lr-settings',
@@ -348,15 +348,15 @@ import { TTSService, EDGE_VOICES } from '../../services/tts.service';
         }
       </div>
 
-      <!-- Voice (TTS) -->
+      <!-- Voice (TTS) — Inworld TTS-2 -->
       <div class="bg-[#1e2028] border border-[#2a2d36] rounded-xl p-5 flex flex-col gap-4">
-        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-wider">เสียงพูด (Text-to-Speech)</h3>
+        <h3 class="text-sm font-semibold text-slate-300 uppercase tracking-wider">เสียงพูด (Inworld TTS-2)</h3>
 
         <!-- Enable toggle -->
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-slate-300">ให้นิดหน่อยพูดออกเสียง</p>
-            <p class="text-xs text-slate-600">AI จะอ่านคำตอบออกเสียงโดยอัตโนมัติ</p>
+            <p class="text-xs text-slate-600">AI จะอ่านคำตอบออกเสียงด้วย Inworld Realtime TTS-2</p>
           </div>
           <button (click)="tts.setEnabled(!tts.enabled())"
             class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors"
@@ -368,90 +368,85 @@ import { TTSService, EDGE_VOICES } from '../../services/tts.service';
         </div>
 
         @if (tts.enabled()) {
-          <!-- Engine selector -->
+          <!-- Inworld API key -->
           <div class="flex flex-col gap-1.5">
-            <label class="text-xs text-slate-500">เสียงจาก</label>
+            <label class="text-xs text-slate-500">Inworld API Key</label>
             <div class="flex gap-2">
-              <button (click)="tts.setEngine('edge')"
-                [class]="tts.engine() === 'edge'
-                  ? 'flex-1 text-xs rounded-lg px-3 py-2 bg-pink-600/20 border border-pink-500/50 text-pink-300 font-medium transition-all'
-                  : 'flex-1 text-xs rounded-lg px-3 py-2 bg-[#0d0d0f] border border-[#2a2d36] text-slate-400 hover:border-slate-500 transition-all'">
-                ✨ Edge TTS
-                <span class="block text-[10px] opacity-60 mt-0.5">Premwadee / Achara / Aria — ต้อง internet</span>
+              <input
+                [type]="showInworldKey() ? 'text' : 'password'"
+                [ngModel]="tts.apiKey()"
+                (ngModelChange)="tts.setApiKey($event)"
+                placeholder="Base64 key จาก Inworld Portal"
+                class="flex-1 bg-[#0d0d0f] border border-[#2a2d36] rounded-lg px-3 py-2 text-sm text-slate-200
+                       placeholder-slate-600 outline-none focus:border-pink-500/50 transition-colors font-mono" />
+              <button (click)="showInworldKey.set(!showInworldKey())"
+                class="text-slate-500 hover:text-slate-300 px-2 transition-colors" title="แสดง/ซ่อน">
+                @if (showInworldKey()) {
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"/>
+                  </svg>
+                } @else {
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                  </svg>
+                }
               </button>
-              <button (click)="tts.setEngine('webspeech')"
-                [class]="tts.engine() === 'webspeech'
-                  ? 'flex-1 text-xs rounded-lg px-3 py-2 bg-pink-600/20 border border-pink-500/50 text-pink-300 font-medium transition-all'
-                  : 'flex-1 text-xs rounded-lg px-3 py-2 bg-[#0d0d0f] border border-[#2a2d36] text-slate-400 hover:border-slate-500 transition-all'">
-                💻 Web Speech
-                <span class="block text-[10px] opacity-60 mt-0.5">เสียง OS — Offline ได้</span>
-              </button>
+            </div>
+            @if (!tts.apiKey()) {
+              <p class="text-xs text-amber-400/80">
+                ⚠ ยังไม่ได้ใส่ API Key — สร้างได้ที่
+                <a href="https://platform.inworld.ai" target="_blank" class="underline hover:text-amber-300">Inworld Portal</a>
+              </p>
+            }
+          </div>
+
+          <!-- Voice ID -->
+          <div class="flex flex-col gap-1.5">
+            <label class="text-xs text-slate-500">เสียง (Voice ID)</label>
+            <input
+              [ngModel]="tts.voiceId()"
+              (ngModelChange)="tts.setVoiceId($event)"
+              placeholder="เช่น Sarah"
+              class="bg-[#0d0d0f] border border-[#2a2d36] rounded-lg px-3 py-2 text-sm text-slate-200
+                     placeholder-slate-600 outline-none focus:border-pink-500/50 transition-colors" />
+            <p class="text-[10px] text-slate-600">TTS-2 พูดได้ทุกภาษารวมถึงไทย — ดูรายชื่อเสียงทั้งหมดที่ Inworld Portal</p>
+          </div>
+
+          <!-- Delivery mode -->
+          <div class="flex flex-col gap-1.5">
+            <label class="text-xs text-slate-500">โหมดการพูด</label>
+            <div class="flex gap-2">
+              @for (mode of deliveryModes; track mode.id) {
+                <button (click)="tts.setDeliveryMode(mode.id)"
+                  [class]="tts.deliveryMode() === mode.id
+                    ? 'flex-1 text-xs rounded-lg px-3 py-2 bg-pink-600/20 border border-pink-500/50 text-pink-300 font-medium transition-all'
+                    : 'flex-1 text-xs rounded-lg px-3 py-2 bg-[#0d0d0f] border border-[#2a2d36] text-slate-400 hover:border-slate-500 transition-all'">
+                  {{ mode.label }}
+                </button>
+              }
             </div>
           </div>
 
-          @if (tts.engine() === 'edge') {
-            <!-- Edge voice picker -->
-            <div class="flex flex-col gap-1.5">
-              <label class="text-xs text-slate-500">เสียง</label>
-              <select
-                [ngModel]="tts.edgeVoice()"
-                (ngModelChange)="changeEdgeVoice($event)"
-                class="bg-[#0d0d0f] border border-[#2a2d36] rounded-lg px-3 py-2 text-sm text-slate-200
-                       outline-none focus:border-pink-500/50 transition-colors">
-                @for (v of edgeVoices; track v.name) {
-                  <option [value]="v.name">{{ v.label }}</option>
-                }
-              </select>
-            </div>
-          } @else {
-            <!-- Web Speech voice picker -->
-            @if (tts.voices().length > 0) {
-              <div class="flex flex-col gap-1.5">
-                <label class="text-xs text-slate-500">เสียง</label>
-                <select
-                  [ngModel]="tts.selectedVoiceName()"
-                  (ngModelChange)="tts.setVoice($event)"
-                  class="bg-[#0d0d0f] border border-[#2a2d36] rounded-lg px-3 py-2 text-sm text-slate-200
-                         outline-none focus:border-pink-500/50 transition-colors">
-                  <option value="">Auto (แนะนำ)</option>
-                  @for (v of tts.voices(); track v.name) {
-                    <option [value]="v.name">{{ v.name }} ({{ v.lang }})</option>
-                  }
-                </select>
-              </div>
-            }
-            <!-- Pitch (Web Speech only) -->
-            <div class="flex flex-col gap-1.5">
-              <div class="flex items-center justify-between text-xs text-slate-500">
-                <span>ระดับเสียง (Pitch)</span>
-                <span class="font-mono text-slate-400">{{ tts.pitch() | number:'1.1-1' }}</span>
-              </div>
-              <input type="range" min="0.5" max="2.0" step="0.1"
-                [ngModel]="tts.pitch()"
-                (ngModelChange)="tts.setPitch($event)"
-                class="h-1.5 rounded-full appearance-none cursor-pointer accent-pink-500 bg-[#0d0d0f]" />
-            </div>
-          }
-
-          <!-- Rate (both engines) -->
+          <!-- Rate -->
           <div class="flex flex-col gap-1.5">
             <div class="flex items-center justify-between text-xs text-slate-500">
               <span>ความเร็วในการพูด</span>
               <span class="font-mono text-slate-400">{{ tts.rate() | number:'1.1-1' }}x</span>
             </div>
-            <input type="range" min="0.5" max="2.0" step="0.1"
+            <input type="range" min="0.5" max="1.5" step="0.1"
               [ngModel]="tts.rate()"
               (ngModelChange)="tts.setRate($event)"
               class="h-1.5 rounded-full appearance-none cursor-pointer accent-pink-500 bg-[#0d0d0f]" />
           </div>
 
           <!-- Error banner -->
-          @if (tts.edgeError()) {
+          @if (tts.error()) {
             <div class="flex items-start gap-2 rounded-lg bg-red-950/40 border border-red-500/30 px-3 py-2 text-xs text-red-300">
               <svg class="w-3.5 h-3.5 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
               </svg>
-              <span>{{ tts.edgeError() }}</span>
+              <span>{{ tts.error() }}</span>
             </div>
           }
 
@@ -492,10 +487,15 @@ export class SettingsComponent implements OnInit {
   error = signal('');
   showApiKey = signal(false);
   showDeepSeekKey = signal(false);
+  showInworldKey = signal(false);
 
   constructor(public ai: AIService, public sound: SoundService, public tts: TTSService) {}
 
-  readonly edgeVoices = EDGE_VOICES;
+  readonly deliveryModes: { id: DeliveryMode; label: string }[] = [
+    { id: 'STABLE', label: 'นิ่ง' },
+    { id: 'BALANCED', label: 'สมดุล' },
+    { id: 'CREATIVE', label: 'มีอารมณ์' },
+  ];
 
   readonly geminiModels = [
     { id: 'gemini-2.5-flash', desc: 'เร็วที่สุด แนะนำ' },
@@ -521,12 +521,6 @@ export class SettingsComponent implements OnInit {
 
   testVoice(): void {
     this.tts.speak('สวัสดีค่ะ ดิฉันนิดหน่อย เลขาส่วนตัวของคุณค่ะ มีอะไรให้ช่วยไหมคะ');
-  }
-
-  changeEdgeVoice(name: string): void {
-    this.tts.setEdgeVoice(name);
-    // Auto-preview the selected voice immediately
-    this.tts.speak('สวัสดีค่ะ');
   }
 
   switchProvider(provider: AIProvider) {

@@ -678,166 +678,6 @@ mod commands {
         Ok(WikiMeta { slug: new_slug, title, size: meta.len(), updated_at })
     }
 
-    // ── Edge TTS ───────────────────────────────────────────────────────────
-
-    /// Synthesise speech via Microsoft Edge TTS neural voices.
-    /// Connects to the Edge TTS WebSocket endpoint, sends SSML, and returns
-    /// the resulting audio as a base64-encoded MP3 string.
-    ///
-    /// Compute the Sec-MS-GEC token required by Edge TTS since late 2024.
-    /// Algorithm: SHA-256 of (rounded_windows_ticks + TrustedClientToken), uppercased hex.
-    fn make_sec_ms_gec() -> String {
-        use sha2::{Digest, Sha256};
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        const WIN_EPOCH_OFFSET: u64 = 11_644_473_600; // seconds between 1601-01-01 and 1970-01-01
-        const TRUSTED_TOKEN: &str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
-
-        let unix_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        // Convert to Windows file time (100-nanosecond intervals since 1601-01-01)
-        let ticks: u64 = (unix_secs + WIN_EPOCH_OFFSET).saturating_mul(10_000_000);
-        // Round down to nearest 3-second boundary
-        let rounded: u64 = ticks - (ticks % 3_000_000_000);
-
-        let input = format!("{}{}", rounded, TRUSTED_TOKEN);
-        let hash = Sha256::digest(input.as_bytes());
-        hash.iter().map(|b| format!("{:02X}", b)).collect()
-    }
-
-    /// Security: voice name is sanitised to alphanumeric + hyphens + dots only.
-    /// User text is XML-escaped before embedding in SSML.
-    #[tauri::command]
-    pub async fn synthesize_speech(text: String, voice: String) -> Result<String, String> {
-        use base64::Engine;
-        use futures_util::{SinkExt, StreamExt};
-        use tokio_tungstenite::{
-            connect_async, tungstenite::client::IntoClientRequest, tungstenite::Message,
-        };
-
-        if text.trim().is_empty() {
-            return Ok(String::new());
-        }
-
-        // Sanitise voice: allow only alphanumeric, hyphens, dots (e.g. "th-TH-PremwadeeNeural")
-        let voice_name: String = voice
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '.')
-            .take(60)
-            .collect();
-        let voice_name = if voice_name.is_empty() {
-            "th-TH-PremwadeeNeural".to_string()
-        } else {
-            voice_name
-        };
-
-        let connection_id = uuid::Uuid::new_v4().simple().to_string();
-        let request_id    = uuid::Uuid::new_v4().simple().to_string();
-
-        let url = format!(
-            "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1\
-             ?TrustedClientToken=6A5AA1D4EAFF4E9FB37E23D68491D6F4&ConnectionId={}",
-            connection_id
-        );
-
-        // Build request with browser-like headers (server validates Origin + User-Agent)
-        let mut request = url
-            .into_client_request()
-            .map_err(|e| format!("Invalid URL: {}", e))?;
-        {
-            let h = request.headers_mut();
-            h.insert("Origin",
-                "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold".parse().expect("static"));
-            h.insert("User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-                 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
-                    .parse().expect("static"));
-            h.insert("Accept-Encoding", "gzip, deflate, br".parse().expect("static"));
-            h.insert("Accept-Language", "en-US,en;q=0.9,th;q=0.8".parse().expect("static"));
-            h.insert("Cache-Control", "no-cache".parse().expect("static"));
-            h.insert("Pragma", "no-cache".parse().expect("static"));
-            // Required since late 2024: time-based GEC authentication token
-            h.insert("Sec-MS-GEC", make_sec_ms_gec().parse().map_err(|e| format!("GEC header: {}", e))?);
-            h.insert("Sec-MS-GEC-Version", "1-130.0.2849.68".parse().expect("static"));
-        }
-
-        let (mut ws, _) = connect_async(request)
-            .await
-            .map_err(|e| format!("Edge TTS connect: {}", e))?;
-
-        // 1. Speech config (output format: 48 kbps MP3)
-        let speech_config = concat!(
-            "Content-Type:application/json; charset=utf-8\r\n",
-            "Path:speech.config\r\n\r\n",
-            r#"{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"true"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}"#
-        );
-        ws.send(Message::Text(speech_config.into()))
-            .await
-            .map_err(|e| e.to_string())?;
-
-        // 2. SSML — XML-escape user text to prevent injection
-        let escaped = text
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;");
-
-        // Derive xml:lang from voice name prefix (e.g. "th-TH-PremwadeeNeural" → "th-TH")
-        let xml_lang: String = voice_name
-            .splitn(3, '-')
-            .take(2)
-            .collect::<Vec<_>>()
-            .join("-");
-        let xml_lang = if xml_lang.len() == 5 { xml_lang } else { "th-TH".to_string() };
-
-        let ssml = format!(
-            "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{}'>\
-             <voice name='{}'>{}</voice></speak>",
-            xml_lang, voice_name, escaped
-        );
-        let ssml_msg = format!(
-            "X-RequestId:{}\r\nContent-Type:application/ssml+xml\r\nPath:ssml\r\n\r\n{}",
-            request_id, ssml
-        );
-        ws.send(Message::Text(ssml_msg.into()))
-            .await
-            .map_err(|e| e.to_string())?;
-
-        // 3. Collect audio chunks from binary frames
-        //    Frame format: 2-byte BE header length | header bytes | audio bytes
-        let mut audio: Vec<u8> = Vec::new();
-        loop {
-            match ws.next().await {
-                Some(Ok(Message::Binary(data))) => {
-                    if data.len() > 2 {
-                        let header_len = u16::from_be_bytes([data[0], data[1]]) as usize;
-                        let audio_start = 2 + header_len;
-                        if audio_start < data.len() {
-                            let header =
-                                std::str::from_utf8(&data[2..audio_start]).unwrap_or("");
-                            if header.contains("Path:audio") {
-                                audio.extend_from_slice(&data[audio_start..]);
-                            }
-                        }
-                    }
-                }
-                Some(Ok(Message::Text(t))) => {
-                    if t.contains("Path:turn.end") {
-                        break;
-                    }
-                }
-                Some(Err(e)) => return Err(format!("WebSocket error: {}", e)),
-                None => break,
-                _ => {}
-            }
-        }
-
-        Ok(base64::engine::general_purpose::STANDARD.encode(&audio))
-    }
-
     // ── Diagnostic / AI Agent tools ────────────────────────────────────────
     /// Return the top 20 processes sorted by CPU usage (descending).
     /// Falls back to memory sort if CPU data is unavailable.
@@ -1069,6 +909,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
             commands::get_system_info,
             commands::get_system_health,
@@ -1096,7 +937,6 @@ pub fn run() {
             commands::get_windows_event_errors,
             commands::run_sfc_scan,
             commands::kill_process,
-            commands::synthesize_speech,
         ])
         .setup(|app| {
             // ── System Tray ───────────────────────────────────────────────

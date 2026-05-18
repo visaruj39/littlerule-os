@@ -16,6 +16,10 @@
     "fs:scope-home",
     "fs:scope-desktop",
     "fs:scope-document",
-    "fs:scope-download"
+    "fs:scope-download",
+    {
+      "identifier": "http:default",
+      "allow": [{ "url": "https://api.inworld.ai/*" }]
+    }
   ]
 }
