@@ -1,0 +1,7 @@
+/* Component-level styles for lr-root shell.
+   Global design tokens and Tailwind layers are in src/styles.css */
+
+:host {
+  display: block;
+  height: 100%;
+}

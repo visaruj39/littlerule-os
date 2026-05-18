@@ -1,0 +1,162 @@
+/* stylelint-disable at-rule-no-unknown */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* LittleRule OS – global design tokens */
+:root {
+  --color-surface: #0d0d0f;
+  --color-panel:   #16181d;
+  --color-border:  #2a2d36;
+  --color-accent:  #6366f1;
+  --color-text:    #e2e8f0;
+  --color-muted:   #64748b;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Custom scrollbar ── */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.25);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(100, 116, 139, 0.45);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Hide scrollbar until hover */
+.overflow-y-auto,
+.overflow-x-auto,
+.overflow-auto {
+  scrollbar-gutter: stable;
+}
+
+.overflow-y-auto:not(:hover)::-webkit-scrollbar-thumb,
+.overflow-x-auto:not(:hover)::-webkit-scrollbar-thumb,
+.overflow-auto:not(:hover)::-webkit-scrollbar-thumb {
+  background-color: transparent;
+}
+
+/* ── Wiki provenance markers ── */
+.lr-prov {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  vertical-align: middle;
+  margin-left: 4px;
+  letter-spacing: 0;
+}
+
+.lr-prov-s {
+  background-color: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.lr-prov-i {
+  background-color: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.lr-prov-c {
+  background-color: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+/* Wiki link styling [[page-slug]] — rendered as clickable anchors */
+.wiki-link {
+  color: #818cf8;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+  transition: color 0.15s;
+}
+
+.wiki-link:hover {
+  color: #a5b4fc;
+  text-decoration-style: solid;
+}
+
+.wiki-link-missing {
+  color: #f87171;
+  text-decoration-color: rgba(248, 113, 113, 0.4);
+}
+
+/* Chat [[wikilink]] chips */
+.chat-wiki-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s;
+  text-decoration: none;
+  vertical-align: baseline;
+  line-height: 1.6;
+}
+
+.chat-wiki-chip-exists {
+  background-color: rgba(99, 102, 241, 0.15);
+  color: #a5b4fc;
+  border: 1px solid rgba(99, 102, 241, 0.3);
+}
+
+.chat-wiki-chip-exists:hover {
+  background-color: rgba(99, 102, 241, 0.28);
+  border-color: rgba(99, 102, 241, 0.5);
+}
+
+.chat-wiki-chip-missing {
+  background-color: rgba(248, 113, 113, 0.1);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.25);
+}
+
+/* ── Toast slide-in animation ── */
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-slide-in {
+  animation: slide-in-right 0.3s ease-out;
+}
