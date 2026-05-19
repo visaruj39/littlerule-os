@@ -6,6 +6,8 @@ export interface OllamaMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp?: number;
+  /** Id of the agent that generated this message (assistant messages only). */
+  agentId?: string;
 }
 
 export interface OllamaChatRequest {
@@ -43,6 +45,12 @@ interface GeminiStreamChunk {
 }
 
 export type AIProvider = 'ollama' | 'gemini' | 'deepseek';
+
+/** Per-agent provider and model override. */
+export interface AgentConfig {
+  provider: AIProvider;
+  model: string;
+}
 
 const MODEL_KEY = 'lr-active-model';
 const PROVIDER_KEY = 'lr-ai-provider';
@@ -114,36 +122,50 @@ export class AIService {
 
   /**
    * Non-streaming chat — used by wiki agent and other batch operations.
-   * Returns a single complete response.
+   * Cancels any in-flight request and manages isLoading.
+   * Pass agentConfig to override the global provider/model.
    */
-  chat(messages: OllamaMessage[], model?: string): Observable<OllamaChatResponse> {
-    if (this.activeProvider() === 'gemini') {
-      return this.chatGeminiNonStream(messages);
-    }
-    if (this.activeProvider() === 'deepseek') {
-      return this.chatDeepSeekNonStream(messages);
-    }
-    return this.chatOllama(messages, model);
+  chat(messages: OllamaMessage[], agentConfig?: AgentConfig): Observable<OllamaChatResponse> {
+    const provider = agentConfig?.provider ?? this.activeProvider();
+    const model = agentConfig?.model ?? this.activeModel();
+    this.abort();
+    this.isLoading.set(true);
+    this.activeAbort = new AbortController();
+    const abort = this.activeAbort;
+    return new Observable<OllamaChatResponse>((sub) => {
+      this.fetchNonStream(messages, provider, model, abort).subscribe({
+        next: (v) => sub.next(v),
+        error: (e) => { this.isLoading.set(false); sub.error(e); },
+        complete: () => { this.isLoading.set(false); sub.complete(); },
+      });
+    });
   }
 
   /**
    * Streaming chat — used by the chat UI for incremental display.
    * Emits partial text chunks via streamingText signal.
-   * Returns Observable that completes with the full response.
+   * Pass agentConfig to override the global provider/model.
    */
-  chatStream(messages: OllamaMessage[]): Observable<OllamaChatResponse> {
+  chatStream(messages: OllamaMessage[], agentConfig?: AgentConfig): Observable<OllamaChatResponse> {
+    const provider = agentConfig?.provider ?? this.activeProvider();
+    const model = agentConfig?.model ?? this.activeModel();
     this.abort();
     this.isLoading.set(true);
     this.streamingText.set('');
     this.activeAbort = new AbortController();
+    if (provider === 'gemini') return this.streamGemini(messages, model);
+    if (provider === 'deepseek') return this.streamDeepSeek(messages, model);
+    return this.streamOllama(messages, model);
+  }
 
-    if (this.activeProvider() === 'gemini') {
-      return this.streamGemini(messages);
-    }
-    if (this.activeProvider() === 'deepseek') {
-      return this.streamDeepSeek(messages);
-    }
-    return this.streamOllama(messages);
+  /**
+   * Background (silent) non-streaming call.
+   * Does NOT touch isLoading, streamingText, or activeAbort — safe to call
+   * alongside an ongoing streaming request (used by the orchestrator for routing).
+   */
+  chatBackground(messages: OllamaMessage[], config: AgentConfig): Observable<OllamaChatResponse> {
+    const abort = new AbortController();
+    return this.fetchNonStream(messages, config.provider, config.model, abort);
   }
 
   /** Cancel the current in-flight request */
@@ -169,37 +191,43 @@ export class AIService {
   }
 
   // ──────────────────────────────────────────────
+  // Internal routing
+  // ──────────────────────────────────────────────
+
+  private fetchNonStream(
+    messages: OllamaMessage[],
+    provider: AIProvider,
+    model: string,
+    abort: AbortController,
+  ): Observable<OllamaChatResponse> {
+    if (provider === 'gemini') return from(this.doGeminiNonStream(messages, model, abort));
+    if (provider === 'deepseek') return from(this.doDeepSeekNonStream(messages, model, abort));
+    return from(this.doOllamaNonStream(messages, model, abort));
+  }
+
+  // ──────────────────────────────────────────────
   // Ollama
   // ──────────────────────────────────────────────
 
-  private chatOllama(messages: OllamaMessage[], model?: string): Observable<OllamaChatResponse> {
-    this.abort();
-    this.isLoading.set(true);
-    this.activeAbort = new AbortController();
-    const body: OllamaChatRequest = {
-      model: model ?? this.activeModel(),
-      messages,
-      stream: false,
-    };
-    const request = fetch(`${this.ollamaUrl}/api/chat`, {
+  private async doOllamaNonStream(
+    messages: OllamaMessage[],
+    model: string,
+    abort: AbortController,
+  ): Promise<OllamaChatResponse> {
+    const body: OllamaChatRequest = { model, messages, stream: false };
+    const res = await fetch(`${this.ollamaUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: this.activeAbort.signal,
-    }).then((res) => {
-      if (!res.ok) throw new Error(`Ollama error: ${res.status}`);
-      return res.json() as Promise<OllamaChatResponse>;
+      signal: abort.signal,
     });
-    return from(request);
+    if (!res.ok) throw new Error(`Ollama error: ${res.status}`);
+    return res.json() as Promise<OllamaChatResponse>;
   }
 
-  private streamOllama(messages: OllamaMessage[]): Observable<OllamaChatResponse> {
+  private streamOllama(messages: OllamaMessage[], model: string): Observable<OllamaChatResponse> {
     const subject = new Subject<OllamaChatResponse>();
-    const body: OllamaChatRequest = {
-      model: this.activeModel(),
-      messages,
-      stream: true,
-    };
+    const body: OllamaChatRequest = { model, messages, stream: true };
 
     fetch(`${this.ollamaUrl}/api/chat`, {
       method: 'POST',
@@ -226,19 +254,16 @@ export class AIService {
           }
         }
 
-        const finalResponse: OllamaChatResponse = {
-          model: this.activeModel(),
+        subject.next({
+          model,
           created_at: new Date().toISOString(),
           message: { role: 'assistant', content: fullText },
           done: true,
-        };
-        subject.next(finalResponse);
+        });
         subject.complete();
       })
       .catch((err) => {
-        if ((err as DOMException).name !== 'AbortError') {
-          subject.error(err);
-        }
+        if ((err as DOMException).name !== 'AbortError') subject.error(err);
         subject.complete();
       });
 
@@ -249,8 +274,7 @@ export class AIService {
   // Gemini
   // ──────────────────────────────────────────────
 
-  private buildGeminiUrl(stream: boolean): string {
-    const model = this.activeModel();
+  private buildGeminiUrl(stream: boolean, model: string): string {
     const action = stream ? 'streamGenerateContent' : 'generateContent';
     const altParam = stream ? '?alt=sse' : '';
     return `https://generativelanguage.googleapis.com/v1beta/models/${model}:${action}${altParam}`;
@@ -287,47 +311,45 @@ export class AIService {
     };
   }
 
-  private chatGeminiNonStream(messages: OllamaMessage[]): Observable<OllamaChatResponse> {
-    this.abort();
-    this.isLoading.set(true);
-    this.activeAbort = new AbortController();
+  private async doGeminiNonStream(
+    messages: OllamaMessage[],
+    model: string,
+    abort: AbortController,
+    retries = 3,
+    delayMs = 2000,
+  ): Promise<OllamaChatResponse> {
+    const res = await fetch(this.buildGeminiUrl(false, model), {
+      method: 'POST',
+      headers: this.geminiHeaders(),
+      body: JSON.stringify(this.buildGeminiBody(messages)),
+      signal: abort.signal,
+    });
 
-    const doFetch = async (retries = 3, delayMs = 2000): Promise<OllamaChatResponse> => {
-      const res = await fetch(this.buildGeminiUrl(false), {
-        method: 'POST',
-        headers: this.geminiHeaders(),
-        body: JSON.stringify(this.buildGeminiBody(messages)),
-        signal: this.activeAbort!.signal,
-      });
+    if ((res.status === 429 || res.status === 503) && retries > 0) {
+      const wait = res.status === 503 ? Math.max(delayMs, 5000) : delayMs;
+      console.warn(`[Gemini] ${res.status}, retrying in ${wait / 1000}s...`);
+      await new Promise((r) => setTimeout(r, wait));
+      return this.doGeminiNonStream(messages, model, abort, retries - 1, delayMs * 2);
+    }
+    if (res.status === 429 || res.status === 503) {
+      throw new Error(`Gemini ยุ่งชั่วคราว (${res.status}) — ลองใหม่อีกครั้ง`);
+    }
+    if (!res.ok) throw new Error(`Gemini error: ${res.status}`);
 
-      if ((res.status === 429 || res.status === 503) && retries > 0) {
-        const wait = res.status === 503 ? Math.max(delayMs, 5000) : delayMs;
-        console.warn(`[Gemini] ${res.status}, retrying in ${wait / 1000}s...`);
-        await new Promise((r) => setTimeout(r, wait));
-        return doFetch(retries - 1, delayMs * 2);
-      }
-      if (res.status === 429 || res.status === 503) {
-        throw new Error(`Gemini ยุ่งชั่วคราว (${res.status}) — ลองใหม่อีกครั้ง`);
-      }
-      if (!res.ok) throw new Error(`Gemini error: ${res.status}`);
-
-      const data = (await res.json()) as GeminiStreamChunk;
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      return {
-        model: this.activeModel(),
-        created_at: new Date().toISOString(),
-        message: { role: 'assistant' as const, content: text },
-        done: true,
-      };
+    const data = (await res.json()) as GeminiStreamChunk;
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    return {
+      model,
+      created_at: new Date().toISOString(),
+      message: { role: 'assistant' as const, content: text },
+      done: true,
     };
-
-    return from(doFetch());
   }
 
-  private streamGemini(messages: OllamaMessage[]): Observable<OllamaChatResponse> {
+  private streamGemini(messages: OllamaMessage[], model: string): Observable<OllamaChatResponse> {
     const subject = new Subject<OllamaChatResponse>();
 
-    fetch(this.buildGeminiUrl(true), {
+    fetch(this.buildGeminiUrl(true, model), {
       method: 'POST',
       headers: this.geminiHeaders(),
       body: JSON.stringify(this.buildGeminiBody(messages)),
@@ -339,19 +361,16 @@ export class AIService {
           throw new Error(`Gemini error ${res.status}: ${errorBody}`);
         }
         const fullText = await this.readGeminiStream(res.body);
-        const finalResponse: OllamaChatResponse = {
-          model: this.activeModel(),
+        subject.next({
+          model,
           created_at: new Date().toISOString(),
           message: { role: 'assistant', content: fullText },
           done: true,
-        };
-        subject.next(finalResponse);
+        });
         subject.complete();
       })
       .catch((err) => {
-        if ((err as DOMException).name !== 'AbortError') {
-          subject.error(err);
-        }
+        if ((err as DOMException).name !== 'AbortError') subject.error(err);
         subject.complete();
       });
 
@@ -412,39 +431,35 @@ export class AIService {
     ];
   }
 
-  private chatDeepSeekNonStream(messages: OllamaMessage[]): Observable<OllamaChatResponse> {
-    this.abort();
-    this.isLoading.set(true);
-    this.activeAbort = new AbortController();
+  private async doDeepSeekNonStream(
+    messages: OllamaMessage[],
+    model: string,
+    abort: AbortController,
+  ): Promise<OllamaChatResponse> {
+    const res = await fetch(DEEPSEEK_API_URL, {
+      method: 'POST',
+      // Security: Authorization header — key is stored in localStorage, never logged
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${this.deepseekApiKey()}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: this.buildDeepSeekMessages(messages),
+        stream: false,
+      }),
+      signal: abort.signal,
+    });
 
-    const doFetch = async (): Promise<OllamaChatResponse> => {
-      const res = await fetch(DEEPSEEK_API_URL, {
-        method: 'POST',
-        // Security: Authorization header — key is stored in localStorage, never logged
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${this.deepseekApiKey()}`,
-        },
-        body: JSON.stringify({
-          model: this.activeModel(),
-          messages: this.buildDeepSeekMessages(messages),
-          stream: false,
-        }),
-        signal: this.activeAbort!.signal,
-      });
-
-      if (!res.ok) throw new Error(`DeepSeek error: ${res.status}`);
-      const data = (await res.json()) as { choices: { message: { content: string } }[] };
-      const text = data.choices?.[0]?.message?.content ?? '';
-      return {
-        model: this.activeModel(),
-        created_at: new Date().toISOString(),
-        message: { role: 'assistant' as const, content: text },
-        done: true,
-      };
+    if (!res.ok) throw new Error(`DeepSeek error: ${res.status}`);
+    const data = (await res.json()) as { choices: { message: { content: string } }[] };
+    const text = data.choices?.[0]?.message?.content ?? '';
+    return {
+      model,
+      created_at: new Date().toISOString(),
+      message: { role: 'assistant' as const, content: text },
+      done: true,
     };
-
-    return from(doFetch());
   }
 
   private processDeepSeekSseLine(line: string, accumulated: string): string {
@@ -467,7 +482,7 @@ export class AIService {
     return accumulated;
   }
 
-  private streamDeepSeek(messages: OllamaMessage[]): Observable<OllamaChatResponse> {
+  private streamDeepSeek(messages: OllamaMessage[], model: string): Observable<OllamaChatResponse> {
     const subject = new Subject<OllamaChatResponse>();
 
     fetch(DEEPSEEK_API_URL, {
@@ -478,7 +493,7 @@ export class AIService {
         'Authorization': `Bearer ${this.deepseekApiKey()}`,
       },
       body: JSON.stringify({
-        model: this.activeModel(),
+        model,
         messages: this.buildDeepSeekMessages(messages),
         stream: true,
       }),
@@ -506,7 +521,7 @@ export class AIService {
         }
 
         subject.next({
-          model: this.activeModel(),
+          model,
           created_at: new Date().toISOString(),
           message: { role: 'assistant' as const, content: fullText },
           done: true,
@@ -514,13 +529,10 @@ export class AIService {
         subject.complete();
       })
       .catch((err) => {
-        if ((err as DOMException).name !== 'AbortError') {
-          subject.error(err);
-        }
+        if ((err as DOMException).name !== 'AbortError') subject.error(err);
         subject.complete();
       });
 
     return subject.asObservable();
   }
 }
-

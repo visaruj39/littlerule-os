@@ -10,6 +10,8 @@ import { WikiService } from '../../services/wiki.service';
 import { AppNotificationService } from '../../services/app-notification.service';
 import { FilesystemService, AttachedFile } from '../../services/filesystem.service';
 import { WebResearchService } from '../../services/web-research.service';
+import { OrchestratorService } from '../../services/orchestrator.service';
+import { AgentService, Agent } from '../../services/agent.service';
 
 @Component({
   selector: 'lr-chat',
@@ -129,6 +131,12 @@ import { WebResearchService } from '../../services/web-research.service';
                     {{ msg.content }}
                   </div>
                 } @else {
+                  @if (agentForMsg(msg.agentId)) {
+                    <div class="flex items-center gap-1.5 pl-1 mb-0.5">
+                      <span class="text-sm leading-none">{{ agentForMsg(msg.agentId)!.emoji }}</span>
+                      <span class="text-[10px] text-slate-600">{{ agentForMsg(msg.agentId)!.name }}</span>
+                    </div>
+                  }
                   <div class="bg-[#1e2028] text-slate-200 rounded-2xl rounded-tl-sm px-4 py-2.5 text-sm leading-relaxed
                               prose prose-invert prose-sm max-w-none
                               prose-p:text-slate-200 prose-p:leading-relaxed prose-p:my-1
@@ -165,10 +173,16 @@ import { WebResearchService } from '../../services/web-research.service';
               </div>
             </div>
           }
-          @if (ai.isLoading()) {
+          @if (isRouting() || ai.isLoading()) {
             <div class="flex justify-start gap-2 items-end">
               @if (ai.streamingText()) {
                 <div class="flex flex-col gap-1 max-w-[72%]">
+                  @if (respondingAgent()) {
+                    <div class="flex items-center gap-1.5 pl-1 mb-0.5">
+                      <span class="text-sm leading-none">{{ respondingAgent()!.emoji }}</span>
+                      <span class="text-[10px] text-slate-500">{{ respondingAgent()!.name }}</span>
+                    </div>
+                  }
                   <div class="bg-[#1e2028] text-slate-200 rounded-2xl rounded-tl-sm px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap">
                     {{ ai.streamingText() }}<span class="inline-block w-1.5 h-4 bg-indigo-400 animate-pulse ml-0.5 align-text-bottom rounded-sm"></span>
                   </div>
@@ -178,7 +192,8 @@ import { WebResearchService } from '../../services/web-research.service';
                   </button>
                 </div>
               } @else {
-                <div class="bg-[#1e2028] rounded-2xl rounded-tl-sm px-4 py-3 flex gap-1.5 items-center">
+                <div class="bg-[#1e2028] rounded-2xl rounded-tl-sm px-4 py-3 flex gap-2 items-center">
+                  <span class="text-base leading-none">{{ respondingAgent()?.emoji ?? agentService.lead()?.emoji ?? '🎀' }}</span>
                   <span class="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce" style="animation-delay:0ms"></span>
                   <span class="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce" style="animation-delay:150ms"></span>
                   <span class="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce" style="animation-delay:300ms"></span>
@@ -279,7 +294,7 @@ import { WebResearchService } from '../../services/web-research.service';
             [(ngModel)]="input"
             (keydown)="onKeydown($event)"
             (input)="autoResize(inputEl)"
-            [disabled]="ai.isLoading()"
+            [disabled]="ai.isLoading() || isRouting()"
             placeholder="พิมพ์ข้อความ..."
             rows="1"
             class="flex-1 bg-[#1e2028] border border-[#2a2d36] rounded-xl px-4 py-2.5 text-sm text-slate-200
@@ -289,7 +304,7 @@ import { WebResearchService } from '../../services/web-research.service';
           ></textarea>
           <!-- Attach file button -->
           <button (click)="attachFiles()"
-            [disabled]="ai.isLoading()"
+            [disabled]="ai.isLoading() || isRouting()"
             title="แนบไฟล์"
             class="bg-[#1e2028] hover:bg-[#2a2d36] border border-[#2a2d36] hover:border-indigo-500/40
                    text-slate-500 hover:text-indigo-400 rounded-xl px-3 py-2.5 transition-colors shrink-0 self-end
@@ -302,7 +317,7 @@ import { WebResearchService } from '../../services/web-research.service';
           </button>
           <button
             (click)="send()"
-            [disabled]="!input.trim() || ai.isLoading()"
+            [disabled]="!input.trim() || ai.isLoading() || isRouting()"
             class="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed
                    text-white rounded-xl px-4 py-2.5 text-sm font-medium transition-colors shrink-0 self-end">
             ส่ง
@@ -570,6 +585,10 @@ export class ChatComponent implements AfterViewChecked, OnDestroy, OnInit {
   readonly researchSavedSlug = signal('');
   readonly lastCitedPages = signal<import('../../services/wiki.service').WikiMeta[]>([]);
   readonly attachedFiles = signal<AttachedFile[]>([]);
+  /** True while the orchestrator is routing (before streaming starts). */
+  readonly isRouting = signal<boolean>(false);
+  /** The agent currently generating the response (shown during routing + streaming). */
+  readonly respondingAgent = signal<Agent | null>(null);
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Estimate total tokens in the current session context (chars / 4). */
@@ -590,6 +609,8 @@ export class ChatComponent implements AfterViewChecked, OnDestroy, OnInit {
     public ai: AIService,
     public sessions: ChatSessionService,
     public wikiAgent: WikiAgentService,
+    public agentService: AgentService,
+    private readonly orchestrator: OrchestratorService,
     private readonly wiki: WikiService,
     private readonly router: Router,
     private readonly appNotif: AppNotificationService,
@@ -790,7 +811,7 @@ export class ChatComponent implements AfterViewChecked, OnDestroy, OnInit {
     }
 
     if (this.sessions.activeSession()) {
-      this.doSend(text);
+      void this.doSend(text);
     } else {
       void this.sessions.newSession().then(() => this.doSend(text));
     }
@@ -803,7 +824,7 @@ export class ChatComponent implements AfterViewChecked, OnDestroy, OnInit {
     return `\n\n--- ATTACHED FILES ---\n${blocks.join('\n\n')}\n--- END FILES ---`;
   }
 
-  private doSend(text: string): void {
+  private async doSend(text: string): Promise<void> {
     const fileContext = this.buildFileContext();
     const displayText = text;
     const fullText = fileContext ? `${text}${fileContext}` : text;
@@ -837,29 +858,42 @@ export class ChatComponent implements AfterViewChecked, OnDestroy, OnInit {
       ? [{ role: 'system' as const, content: wikiContext }, ...aiMessages]
       : aiMessages;
 
-    this.ai.chatStream(messagesWithContext).subscribe({
+    // Route to the best agent (background call — does not block UI)
+    this.isRouting.set(true);
+    const routing = await this.orchestrator.route(text, messagesWithContext);
+    this.respondingAgent.set(routing.agent);
+    this.isRouting.set(false);
+
+    this.ai.chatStream(routing.messages, { provider: routing.agent.provider, model: routing.agent.model }).subscribe({
       next: (res) => {
-        this.sessions.addMessage(res.message);
+        this.sessions.addMessage({ ...res.message, agentId: routing.agent.id });
         this.ai.isLoading.set(false);
         this.ai.streamingText.set('');
+        this.respondingAgent.set(null);
         this.shouldScroll = true;
         // Notify if window is not focused
         void this.appNotif.notify('💬 LittleRule OS', 'AI ตอบกลับแล้วครับ');
       },
       error: () => {
-        const provider = this.ai.activeProvider();
+        const agent = routing.agent;
         const ERROR_MESSAGES: Record<string, string> = {
           gemini: '⚠️ ไม่สามารถเชื่อมต่อ Gemini ได้ ตรวจสอบ API Key ใน Settings',
           deepseek: '⚠️ ไม่สามารถเชื่อมต่อ DeepSeek ได้ ตรวจสอบ API Key ใน Settings',
           ollama: '⚠️ ไม่สามารถเชื่อมต่อ Ollama ได้ ตรวจสอบว่า Ollama กำลังรันอยู่',
         };
-        const errorMsg = ERROR_MESSAGES[provider] ?? '⚠️ เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง';
+        const errorMsg = ERROR_MESSAGES[agent.provider] ?? '⚠️ เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง';
         this.sessions.addMessage({ role: 'assistant', content: errorMsg });
         this.ai.isLoading.set(false);
         this.ai.streamingText.set('');
+        this.respondingAgent.set(null);
         this.shouldScroll = true;
       },
     });
+  }
+
+  /** Resolve an agent by id for message attribution display. */
+  agentForMsg(agentId?: string): Agent | undefined {
+    return agentId ? this.agentService.get(agentId) : undefined;
   }
 
   /** Ingest source text into wiki (multi-page). */
@@ -1038,6 +1072,8 @@ export class ChatComponent implements AfterViewChecked, OnDestroy, OnInit {
 
   cancelChat(): void {
     this.ai.abort();
+    this.isRouting.set(false);
+    this.respondingAgent.set(null);
   }
 
   cancelWikiSave(): void {

@@ -1,4 +1,5 @@
 import { Injectable, signal } from '@angular/core';
+import { DEFAULT_PROJECT_ID } from './project.service';
 
 export type TaskStatus = 'todo' | 'doing' | 'done';
 
@@ -8,10 +9,11 @@ export interface Task {
   title: string;
   description: string;
   status: TaskStatus;
-  assigneeId: string | null;  // Agent id, or null when unassigned
+  projectId: string;
+  assigneeId: string | null;
   createdAt: number;
   updatedAt: number;
-  order: number;              // sort key within a column
+  order: number;
 }
 
 const TASKS_KEY = 'lr-tasks';
@@ -25,10 +27,11 @@ export class TaskService {
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as Task[];
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        /* corrupt data — start empty */
-      }
+        if (Array.isArray(parsed)) {
+          // Migrate: add projectId for tasks created before projects were introduced
+          return parsed.map((t) => ({ ...t, projectId: t.projectId ?? DEFAULT_PROJECT_ID }));
+        }
+      } catch { /* corrupt data — start empty */ }
     }
     return [];
   }
@@ -38,20 +41,26 @@ export class TaskService {
     this.tasks.set(list);
   }
 
-  /** Tasks in one column, ordered by their sort key. */
-  byStatus(status: TaskStatus): Task[] {
+  /** Tasks in one column of one project, ordered by sort key. */
+  byProjectAndStatus(projectId: string, status: TaskStatus): Task[] {
     return this.tasks()
-      .filter((t) => t.status === status)
+      .filter((t) => t.projectId === projectId && t.status === status)
       .sort((a, b) => a.order - b.order);
   }
 
-  add(title: string, status: TaskStatus = 'todo'): Task {
+  /** Total count for a project (all statuses). */
+  countByProject(projectId: string): number {
+    return this.tasks().filter((t) => t.projectId === projectId).length;
+  }
+
+  add(title: string, status: TaskStatus = 'todo', projectId = DEFAULT_PROJECT_ID): Task {
     const now = Date.now();
     const task: Task = {
       id: `task-${now.toString(36)}`,
       title: title.trim() || 'งานใหม่',
       description: '',
       status,
+      projectId,
       assigneeId: null,
       createdAt: now,
       updatedAt: now,
@@ -61,7 +70,6 @@ export class TaskService {
     return task;
   }
 
-  /** Merge a partial update into a task; id and updatedAt are managed here. */
   update(id: string, patch: Partial<Task>): void {
     this.persist(
       this.tasks().map((t) =>
@@ -70,14 +78,19 @@ export class TaskService {
     );
   }
 
-  /** Move a task to another column (places it at the bottom). */
-  move(id: string, status: TaskStatus): void {
+  /** Move a task to another column, optionally to another project. */
+  move(id: string, status: TaskStatus, projectId?: string): void {
     const task = this.tasks().find((t) => t.id === id);
-    if (!task || task.status === status) return;
-    this.update(id, { status, order: Date.now() });
+    if (!task) return;
+    if (task.status === status && (!projectId || task.projectId === projectId)) return;
+    this.update(id, { status, order: Date.now(), ...(projectId ? { projectId } : {}) });
   }
 
   remove(id: string): void {
     this.persist(this.tasks().filter((t) => t.id !== id));
+  }
+
+  removeByProject(projectId: string): void {
+    this.persist(this.tasks().filter((t) => t.projectId !== projectId));
   }
 }
