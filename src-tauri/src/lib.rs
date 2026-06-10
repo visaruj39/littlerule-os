@@ -30,6 +30,23 @@ fn sessions_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Reject any slug / id / filename that could escape its parent directory.
+/// A valid component is a single safe filename: no path separators, no `..`,
+/// no drive/colon, no NUL. Used by every command that interpolates a
+/// caller-supplied name into a filesystem path.
+fn validate_component(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.contains("..")
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains(':')
+        || name.contains('\0')
+    {
+        return Err("Invalid name: path traversal characters are not allowed".to_string());
+    }
+    Ok(())
+}
+
 fn wiki_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -266,6 +283,7 @@ mod commands {
         session_id: String,
         lines: Vec<String>,
     ) -> Result<(), String> {
+        validate_component(&session_id)?;
         let file = sessions_dir(&app)?.join(format!("{}.jsonl", session_id));
         let mut f = fs::OpenOptions::new()
             .create(true)
@@ -284,6 +302,7 @@ mod commands {
         app: tauri::AppHandle,
         session_id: String,
     ) -> Result<Vec<String>, String> {
+        validate_component(&session_id)?;
         let file = sessions_dir(&app)?.join(format!("{}.jsonl", session_id));
         if !file.exists() {
             return Ok(vec![]);
@@ -316,6 +335,7 @@ mod commands {
     /// Delete a session JSONL file.
     #[tauri::command]
     pub fn delete_session(app: tauri::AppHandle, session_id: String) -> Result<(), String> {
+        validate_component(&session_id)?;
         let file = sessions_dir(&app)?.join(format!("{}.jsonl", session_id));
         if file.exists() {
             fs::remove_file(&file).map_err(|e| e.to_string())?;
@@ -382,6 +402,7 @@ mod commands {
     /// Read a single wiki page by slug.
     #[tauri::command]
     pub fn read_wiki_page(app: tauri::AppHandle, slug: String) -> Result<String, String> {
+        validate_component(&slug)?;
         let file = wiki_dir(&app)?.join(format!("{}.md", slug));
         if !file.exists() {
             return Err(format!("Wiki page '{}' not found", slug));
@@ -396,6 +417,7 @@ mod commands {
         slug: String,
         content: String,
     ) -> Result<WikiMeta, String> {
+        validate_component(&slug)?;
         let file = wiki_dir(&app)?.join(format!("{}.md", slug));
         fs::write(&file, &content).map_err(|e| e.to_string())?;
         let meta = fs::metadata(&file).map_err(|e| e.to_string())?;
@@ -417,6 +439,7 @@ mod commands {
     /// Delete a wiki page by slug.
     #[tauri::command]
     pub fn delete_wiki_page(app: tauri::AppHandle, slug: String) -> Result<(), String> {
+        validate_component(&slug)?;
         let file = wiki_dir(&app)?.join(format!("{}.md", slug));
         if file.exists() {
             fs::remove_file(&file).map_err(|e| e.to_string())?;
@@ -557,6 +580,11 @@ mod commands {
             .document_dir()
             .map_err(|e| e.to_string())?;
         let target = std::path::Path::new(&absolute_path);
+        // `starts_with` alone is bypassable with `..` components
+        // (e.g. Documents/../../secret) because it does no normalization.
+        if target.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err("Path must not contain '..'".to_string());
+        }
         if !target.starts_with(&docs_dir) {
             return Err("Path must be inside the Documents folder".to_string());
         }
@@ -577,6 +605,9 @@ mod commands {
             .document_dir()
             .map_err(|e| e.to_string())?;
         let target = std::path::Path::new(&absolute_path);
+        if target.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err("Path must not contain '..'".to_string());
+        }
         if !target.starts_with(&docs_dir) {
             return Err("Path must be inside the Documents folder".to_string());
         }
@@ -656,6 +687,8 @@ mod commands {
         if new_slug.trim().is_empty() {
             return Err("Slug ไม่สามารถเป็นค่าว่างได้".to_string());
         }
+        validate_component(&old_slug)?;
+        validate_component(&new_slug)?;
         let dir = wiki_dir(&app)?;
         let old_file = dir.join(format!("{}.md", old_slug));
         let new_file = dir.join(format!("{}.md", new_slug));

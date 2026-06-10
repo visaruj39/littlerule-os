@@ -426,6 +426,10 @@ export class WikiAgentService {
   }
 
   private async createNewPage(slug: string, text: string): Promise<WikiAgentResult> {
+    // Slugs can originate from AI output (decideAction / ingestSource), which is
+    // influenced by untrusted source text — re-slugify to strip any path
+    // traversal characters before it reaches the filesystem command.
+    slug = this.wiki.generateSlug(slug);
     const messages: OllamaMessage[] = [
       { role: 'system', content: EXTRACT_SYSTEM_PROMPT + this.langInstruction(text) },
       { role: 'user', content: text },
@@ -441,6 +445,9 @@ export class WikiAgentService {
   }
 
   private async mergeIntoExisting(slug: string, newText: string): Promise<WikiAgentResult> {
+    // Re-slugify: slug may come from AI output (defense-in-depth, idempotent on
+    // already-valid slugs).
+    slug = this.wiki.generateSlug(slug);
     // Load the existing page content
     await this.wiki.loadPage(slug);
     const existing = this.wiki.activePage();
@@ -539,7 +546,9 @@ export class WikiAgentService {
           if (duplicate) {
             return this.mergeIntoExisting(duplicate.slug, content);
           } else {
-            const saved = await this.wiki.savePage(page.slug, content, true);
+            // page.slug is AI-generated — sanitize before it hits the filesystem.
+            const safeSlug = this.wiki.generateSlug(page.slug || page.title);
+            const saved = await this.wiki.savePage(safeSlug, content, true);
             return { action: 'created' as const, slug: saved.slug, title: saved.title };
           }
         }),
